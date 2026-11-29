@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 — 2026-11-29
 
 - Enh #39: Add PHP 8.6 support.
 - Mutation testing now counts uncovered code (`composer mutation` runs
