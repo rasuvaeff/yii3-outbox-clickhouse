@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Enh #39: Add PHP 8.6 support.
 - Mutation testing now counts uncovered code (`composer mutation` runs
   `infection --with-uncovered`); template `PublicVisibility` / signature-default
   ignore settings applied. Tests added for the exact route-map error message, `ClickHouseExportResult::hasTerminalFailures()`, the default real sleeper of the export command and SIGTERM/SIGINT delivery in `GracefulStop`. No `src/` changes.
