@@ -6,10 +6,10 @@ namespace Rasuvaeff\Yii3OutboxClickHouse\Tests\Console;
 
 use Psr\Clock\ClockInterface;
 use Rasuvaeff\ClickHouseToolkit\ClickHouseWriteException;
-use Rasuvaeff\Yii3Outbox\InMemoryStorage;
-use Rasuvaeff\Yii3Outbox\OutboxMessage;
-use Rasuvaeff\Yii3Outbox\OutboxStatus;
-use Rasuvaeff\Yii3Outbox\RetryPolicy;
+use Rasuvaeff\Outbox\InMemoryStorage;
+use Rasuvaeff\Outbox\OutboxMessage;
+use Rasuvaeff\Outbox\OutboxStatus;
+use Rasuvaeff\Outbox\RetryPolicy;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseOutboxExporter;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseOutboxExportRunner;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseWriterFactoryInterface;

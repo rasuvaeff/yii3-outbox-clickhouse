@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3OutboxClickHouse\Tests;
 
 use InvalidArgumentException;
-use Rasuvaeff\Yii3Outbox\InMemoryStorage;
-use Rasuvaeff\Yii3Outbox\OutboxMessage;
+use Rasuvaeff\Outbox\InMemoryStorage;
+use Rasuvaeff\Outbox\OutboxMessage;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseMessageRouterInterface;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseOutboxExporter;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseOutboxExportRunner;

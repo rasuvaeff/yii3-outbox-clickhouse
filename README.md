@@ -8,7 +8,7 @@
 [![License](https://poser.pugx.org/rasuvaeff/yii3-outbox-clickhouse/license)](https://packagist.org/packages/rasuvaeff/yii3-outbox-clickhouse)
 [Русская версия](README.ru.md)
 
-Batched ClickHouse exporter for [`rasuvaeff/yii3-outbox`](https://github.com/rasuvaeff/yii3-outbox).
+Batched ClickHouse exporter for [`rasuvaeff/outbox`](https://github.com/rasuvaeff/outbox).
 A worker drains the outbox and writes large batched inserts to ClickHouse, so the
 request path stays fast and durable and ClickHouse outages are absorbed by the
 outbox retry machinery. **Domain-agnostic** — reuse it for A/B analytics, audit
@@ -26,7 +26,7 @@ request-scoped direct sink, see `rasuvaeff/yii3-ab-testing-clickhouse`.
 ## Requirements
 
 - PHP 8.3+
-- `rasuvaeff/yii3-outbox` ^1.6, `rasuvaeff/clickhouse-toolkit` ^1.6
+- `rasuvaeff/outbox` ^0.1, `rasuvaeff/clickhouse-toolkit` ^1.6
 - `symfony/console` ^6.4 || ^7.0 — a hard dependency, installed for every
   consumer; the worker command is built on it
 - A PSR-18 HTTP client + PSR-17 factories (e.g. `guzzlehttp/guzzle`)
@@ -49,7 +49,7 @@ use Rasuvaeff\ClickHouseToolkit\ClickHouseConfig;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseOutboxExporter;
 use Rasuvaeff\Yii3OutboxClickHouse\DefaultClickHouseWriterFactory;
 use Rasuvaeff\Yii3OutboxClickHouse\MapClickHouseMessageRouter;
-use Rasuvaeff\Yii3Outbox\RetryPolicy;
+use Rasuvaeff\Outbox\RetryPolicy;
 
 $router = new MapClickHouseMessageRouter(routes: [
     'ab.exposure' => [
@@ -59,7 +59,7 @@ $router = new MapClickHouseMessageRouter(routes: [
 ]);
 
 $exporter = new ClickHouseOutboxExporter(
-    storage: $storage,            // a yii3-outbox StorageInterface (e.g. yii3-outbox-db)
+    storage: $storage,            // an outbox StorageInterface (e.g. yii3-outbox-db)
     router: $router,
     retryPolicy: new RetryPolicy(maxAttempts: 5, delaySeconds: 30),
     clock: $clock,
@@ -170,12 +170,12 @@ to the exporter (the container binds `DefaultFailureDecider` by default). The
 attempt cap applies to whatever your decider returns.
 
 **The storage failing is the one thing `export()` does not absorb.** A
-`markFailed()`, `save()` or acknowledgement that throws — the OLTP database
+`markFailed()`, `release()` or acknowledgement that throws — the OLTP database
 is down, not ClickHouse — propagates out of `export()`, but only after every
-message the batch claimed and had not yet resolved is released: saved back as
+message the batch claimed and had not yet resolved is released: returned to
 `Pending` (with the attempt it spent, if the write had already happened), or
 marked `Failed` when it had no attempts left. That is the contract
-`yii3-outbox`'s `Processor` keeps, and this exporter keeps it too, so a
+the core's `Processor` keeps, and this exporter keeps it too, so a
 storage incident does not leave half a batch `Processing` for a human to
 find with raw SQL. A group whose rows reached ClickHouse but whose
 acknowledgement failed goes back to `Pending` and is written again later —
@@ -201,32 +201,36 @@ messages should page someone.
 
 ### Messages in backoff are not claimed
 
-When the injected storage implements `Rasuvaeff\Yii3Outbox\RetryAwareStorageInterface`
-— `rasuvaeff/yii3-outbox-db` 2.2.0 does — the exporter claims through
-`claimReady()`, and a message whose retry delay has not elapsed is never taken
-from the table. Before, every `Pending` row of the routed types was claimed and
-the not-yet-due ones were written straight back: two writes per backing-off
-message per run, each occupying a slot in `fetchLimit` that a ready message
-could have used, so export latency grew with the size of the retry queue.
-
-A storage without the interface keeps working: the exporter falls back to
-`claim()` and filters in PHP, exactly as before.
+The exporter claims through `claimReady()`, so a message whose retry delay has
+not elapsed is never taken from the table. Otherwise every `Pending` row of the
+routed types would be claimed and the not-yet-due ones written straight back:
+two writes per backing-off message per run, each occupying a slot in
+`fetchLimit` that a ready message could have used, so export latency would grow
+with the size of the retry queue.
 
 The consequence to know before alerting on it: `ClickHouseExportResult::$skipped`
-reads `0` against a retry-aware storage, because the messages it counted are no
-longer claimed. It was never queue depth — it was wasted effort, and there is
-none left. Count `Pending` rows with a recent `last_attempt_at` if you want to
-know how many are waiting.
+reads `0` unless the storage hands out a message early, because the messages it
+counts are not claimed. It was never queue depth. Count `Pending` rows with a
+recent `last_attempt_at` if you want to know how many are waiting.
+
+### A lost claim changes nothing
+
+Every outcome except the acknowledgement goes through the storage's `release()`
+or `markFailed()`, and both are refused once the claim is gone: the stale-claim
+cron released it and another worker took the message over, or the application
+deleted the row while the batch was in flight. The exporter then logs a warning
+(`ClickHouse outbox message claim was lost before its outcome was recorded`,
+with `messageId`, `type`, `attempts` and the refused `write`) and moves on. The
+counters of the result still report what this batch decided. A deleted row is
+not written back, and a message another worker published is not turned back to
+`Pending` or `Failed`.
 
 ### A group is acknowledged in one statement
 
-A successful group used to be acknowledged with one `markPublished()` per
-message — against `rasuvaeff/yii3-outbox-db` one upsert each, a thousand
-statements in the OLTP database for a thousand-message group. When the storage
-implements `Rasuvaeff\Yii3Outbox\BatchAcknowledgingStorageInterface` —
-`yii3-outbox-db` 2.3.0 does — the exporter acknowledges the whole group with
-one `markPublishedBatch()` call, one statement. A storage without the interface
-is acknowledged one message at a time, exactly as before.
+A successful group is acknowledged with one `markPublishedBatch()` call —
+against `rasuvaeff/yii3-outbox-db` one statement for a thousand-message group,
+not a thousand. The acknowledgement is not bound to the claim: the rows are in
+ClickHouse, so it lands whoever holds the outbox row by then.
 
 Whether an acknowledged row stays in the table as `Published` or is deleted is
 the storage's setting, not the exporter's: `yii3-outbox-db` offers
@@ -239,8 +243,6 @@ it to `Pending`, and `ReplacingMergeTree` collapses the second insert.
 
 `ClickHouseExportGroupResult::$published` is the number of messages written to
 ClickHouse, whatever the acknowledgement touched.
-
-Requires `rasuvaeff/yii3-outbox` ^1.6.
 
 ### Yii3 DI
 
@@ -273,7 +275,7 @@ return [
  Configure routes in params —
 **the shipped default is an empty map and `MapClickHouseMessageRouter` rejects
 it**. That is deliberate: an empty map handles no type, but an empty
-`handledTypes()` tells `claim()` "every type", so the exporter would drain the
+`handledTypes()` tells `claimReady()` "every type", so the exporter would drain the
 whole outbox — other consumers' messages included — and terminally fail every
 one of them for having no route. Configure routes before running
 `outbox:clickhouse:export`:
@@ -307,9 +309,6 @@ See [`examples/`](examples/).
 ```bash
 make build
 ```
-
-Core `yii3-outbox` is consumed via a path repository while unpublished — see
-[AGENTS.md](AGENTS.md) for the monorepo-root Docker invocation.
 
 ## License
 

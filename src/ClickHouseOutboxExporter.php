@@ -8,12 +8,9 @@ use InvalidArgumentException;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
-use Rasuvaeff\Yii3Outbox\BatchAcknowledgingStorageInterface;
-use Rasuvaeff\Yii3Outbox\OutboxMessage;
-use Rasuvaeff\Yii3Outbox\OutboxStatus;
-use Rasuvaeff\Yii3Outbox\RetryAwareStorageInterface;
-use Rasuvaeff\Yii3Outbox\RetryPolicy;
-use Rasuvaeff\Yii3Outbox\StorageInterface;
+use Rasuvaeff\Outbox\OutboxMessage;
+use Rasuvaeff\Outbox\RetryPolicy;
+use Rasuvaeff\Outbox\StorageInterface;
 use Rasuvaeff\Yii3OutboxClickHouse\Exception\ClickHouseExportException;
 
 /**
@@ -33,16 +30,22 @@ use Rasuvaeff\Yii3OutboxClickHouse\Exception\ClickHouseExportException;
  * event id (see {@see MapClickHouseMessageRouter}).
  *
  * A successful group is acknowledged through
- * {@see BatchAcknowledgingStorageInterface::markPublishedBatch()} when the
- * storage offers it — one statement for the group instead of one
- * `markPublished()` per message. Whether the acknowledged rows are kept or
- * deleted is the storage's setting, not this exporter's.
+ * {@see StorageInterface::markPublishedBatch()} — one statement for the group
+ * instead of one `markPublished()` per message. Whether the acknowledged rows
+ * are kept or deleted is the storage's setting, not this exporter's.
+ *
+ * Every other outcome goes through {@see StorageInterface::release()} or
+ * {@see StorageInterface::markFailed()}, which the storage refuses once the
+ * claim is gone — released as stale and taken over, or the row deleted while
+ * the batch was in flight. A refusal is logged and changes nothing: the message
+ * is somebody else's, or nobody's, and the counters still report what this
+ * batch decided.
  *
  * The storage failing is the one thing `export()` does not absorb: the
  * exception propagates, but not before every message the batch claimed and
- * had not yet resolved is released — saved back as `Pending`, or marked
+ * had not yet resolved is released — returned to `Pending`, or marked
  * `Failed` when it had no attempts left — the same contract
- * {@see \Rasuvaeff\Yii3Outbox\Processor} keeps. The release reaches for the
+ * {@see \Rasuvaeff\Outbox\Processor} keeps. The release reaches for the
  * storage that just failed, so it is best-effort: its own failures are logged,
  * never thrown, and the caller always receives the exception that aborted the
  * batch.
@@ -112,9 +115,9 @@ final readonly class ClickHouseOutboxExporter
 
         foreach ($messages as $message) {
             // A claimed message whose attempts are already spent has nowhere to
-            // go but Failed. Saving it back as Pending — which is what a plain
+            // go but Failed. Releasing it — which is what a plain
             // isReadyForRetry() check does — makes it circle claim -> skip ->
-            // save forever, invisible to any alert watching Failed.
+            // release forever, invisible to any alert watching Failed.
             if (!$this->retryPolicy->shouldRetry($message)) {
                 $this->logger->warning('ClickHouse outbox message exhausted its retries', [
                     'messageId' => $message->getId(),
@@ -122,7 +125,7 @@ final readonly class ClickHouseOutboxExporter
                     'attempts' => $message->getAttempts(),
                 ]);
 
-                $this->storage->markFailed($message);
+                $this->fail($message);
                 unset($unresolved[$message->getId()]);
                 $terminalFailed++;
 
@@ -130,7 +133,7 @@ final readonly class ClickHouseOutboxExporter
             }
 
             if (!$this->retryPolicy->isReadyForRetry($message, $now)) {
-                $this->storage->save($message->withStatus(OutboxStatus::Pending));
+                $this->giveBack($message);
                 unset($unresolved[$message->getId()]);
                 $skipped++;
 
@@ -209,12 +212,10 @@ final readonly class ClickHouseOutboxExporter
     }
 
     /**
-     * Claims a batch, letting the storage apply the retry policy itself when it
-     * can.
+     * Claims a batch; the storage applies the retry policy itself.
      *
-     * The `isReadyForRetry()` check in `export()` stays either way. A plain
-     * {@see StorageInterface} has no way to honour the predicate, and one that
-     * does may still hand back more than asked — time moves between the query
+     * The `isReadyForRetry()` check in `export()` stays all the same: a
+     * storage may hand back more than asked — time moves between the query
      * and the loop. The pushdown removes work; it is not what makes the result
      * correct.
      *
@@ -222,16 +223,12 @@ final readonly class ClickHouseOutboxExporter
      */
     private function claimBatch(\DateTimeImmutable $now, int $fetch): array
     {
-        if ($this->storage instanceof RetryAwareStorageInterface) {
-            return $this->storage->claimReady(
-                readyThreshold: $this->retryPolicy->readyThreshold($now),
-                maxAttempts: $this->retryPolicy->getMaxAttempts(),
-                types: $this->router->handledTypes(),
-                limit: $fetch,
-            );
-        }
-
-        return $this->storage->claim($this->router->handledTypes(), $fetch);
+        return $this->storage->claimReady(
+            readyThreshold: $this->retryPolicy->readyThreshold($now),
+            maxAttempts: $this->retryPolicy->getMaxAttempts(),
+            types: $this->router->handledTypes(),
+            limit: $fetch,
+        );
     }
 
     /**
@@ -285,7 +282,7 @@ final readonly class ClickHouseOutboxExporter
         // is not a delivery failure the decider should rule on: the
         // exception propagates and the release puts the group back as
         // Pending — redelivered later, deduplicated by the event id.
-        $this->acknowledge($group['messages']);
+        $this->storage->markPublishedBatch($group['messages']);
 
         foreach ($group['messages'] as $message) {
             unset($unresolved[$message->getId()]);
@@ -303,7 +300,7 @@ final readonly class ClickHouseOutboxExporter
 
     /**
      * Puts back what the batch claimed but never resolved, once it is already
-     * aborting. A message with attempts left is saved as `Pending` — with the
+     * aborting. A message with attempts left is returned to `Pending` — with the
      * attempt it may have spent — and one without is marked `Failed`, exactly
      * what the loop would have done on reaching it.
      *
@@ -318,7 +315,7 @@ final readonly class ClickHouseOutboxExporter
         foreach ($messages as $message) {
             try {
                 if ($this->retryPolicy->shouldRetry($message)) {
-                    $this->storage->save($message->withStatus(OutboxStatus::Pending));
+                    $this->giveBack($message);
 
                     continue;
                 }
@@ -328,7 +325,7 @@ final readonly class ClickHouseOutboxExporter
                     'type' => $message->getType(),
                     'attempts' => $message->getAttempts(),
                 ]);
-                $this->storage->markFailed($message);
+                $this->fail($message);
             } catch (\Throwable $e) {
                 $this->logger->error('Failed to release a claimed ClickHouse outbox message', [
                     'messageId' => $message->getId(),
@@ -340,29 +337,39 @@ final readonly class ClickHouseOutboxExporter
         }
     }
 
-    /**
-     * The group result reports what reached the sink, so it is the group size
-     * either way — never whatever the storage counted as touched.
-     *
-     * @param list<OutboxMessage> $messages
-     */
-    private function acknowledge(array $messages): void
+    private function giveBack(OutboxMessage $message): void
     {
-        if ($this->storage instanceof BatchAcknowledgingStorageInterface) {
-            $this->storage->markPublishedBatch($messages);
-
-            return;
+        if (!$this->storage->release($message)) {
+            $this->claimLost($message, 'release');
         }
+    }
 
-        foreach ($messages as $message) {
-            $this->storage->markPublished($message);
+    private function fail(OutboxMessage $message): void
+    {
+        if (!$this->storage->markFailed($message)) {
+            $this->claimLost($message, 'markFailed');
         }
+    }
+
+    /**
+     * The storage refused the outcome: the claim was released as stale and
+     * taken over, or the row is gone. Not an error — the message is no longer
+     * this batch's to settle.
+     */
+    private function claimLost(OutboxMessage $message, string $write): void
+    {
+        $this->logger->warning('ClickHouse outbox message claim was lost before its outcome was recorded', [
+            'messageId' => $message->getId(),
+            'type' => $message->getType(),
+            'attempts' => $message->getAttempts(),
+            'write' => $write,
+        ]);
     }
 
     /**
      * Applies the decider's verdict, with the retry policy as the ceiling: a
      * retryable failure on a message that has no attempts left is terminal.
-     * Without that the message would be saved as Pending with attempts already
+     * Without that the message would be released with attempts already
      * at the maximum and never be retried nor terminated again.
      */
     private function persistFailure(OutboxMessage $message, \Throwable $e): FailureDecision
@@ -381,9 +388,9 @@ final readonly class ClickHouseOutboxExporter
         }
 
         if ($decision === FailureDecision::Terminal) {
-            $this->storage->markFailed($message);
+            $this->fail($message);
         } else {
-            $this->storage->save($message->withStatus(OutboxStatus::Pending));
+            $this->giveBack($message);
         }
 
         return $decision;

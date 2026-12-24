@@ -8,6 +8,11 @@ use InvalidArgumentException;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Rasuvaeff\ClickHouseToolkit\ClickHouseWriteException;
+use Rasuvaeff\Outbox\InMemoryStorage;
+use Rasuvaeff\Outbox\OutboxMessage;
+use Rasuvaeff\Outbox\OutboxStatus;
+use Rasuvaeff\Outbox\RetryPolicy;
+use Rasuvaeff\Outbox\StorageInterface;
 use Rasuvaeff\PropertyTesting\ArbitraryInterface;
 use Rasuvaeff\PropertyTesting\Classify;
 use Rasuvaeff\PropertyTesting\Gen;
@@ -15,11 +20,6 @@ use Rasuvaeff\PropertyTesting\Property;
 use Rasuvaeff\Understudy\Arg;
 use Rasuvaeff\Understudy\Invocation;
 use Rasuvaeff\Understudy\Understudy;
-use Rasuvaeff\Yii3Outbox\InMemoryStorage;
-use Rasuvaeff\Yii3Outbox\OutboxMessage;
-use Rasuvaeff\Yii3Outbox\OutboxStatus;
-use Rasuvaeff\Yii3Outbox\RetryPolicy;
-use Rasuvaeff\Yii3Outbox\StorageInterface;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseOutboxExporter;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseWriterFactoryInterface;
 use Rasuvaeff\Yii3OutboxClickHouse\DefaultFailureDecider;
@@ -28,9 +28,9 @@ use Rasuvaeff\Yii3OutboxClickHouse\FailureDeciderInterface;
 use Rasuvaeff\Yii3OutboxClickHouse\FailureDecision;
 use Rasuvaeff\Yii3OutboxClickHouse\MapClickHouseMessageRouter;
 use Rasuvaeff\Yii3OutboxClickHouse\Tests\Double\BatchAcknowledgingStorage;
+use Rasuvaeff\Yii3OutboxClickHouse\Tests\Double\EagerStorage;
 use Rasuvaeff\Yii3OutboxClickHouse\Tests\Double\FlakyStorage;
-use Rasuvaeff\Yii3OutboxClickHouse\Tests\Double\PlainFlakyStorage;
-use Rasuvaeff\Yii3OutboxClickHouse\Tests\Double\PlainStorage;
+use Rasuvaeff\Yii3OutboxClickHouse\Tests\Double\RefusingStorage;
 use Rasuvaeff\Yii3OutboxClickHouse\Tests\Double\StorageDown;
 use Rasuvaeff\Yii3OutboxClickHouse\Tests\Support\Writers;
 use Testo\Assert;
@@ -108,20 +108,6 @@ final class ClickHouseOutboxExporterTest
         Assert::same($storage->acknowledged, []);
         Assert::same($storage->getById('a')?->getStatus(), OutboxStatus::Published);
         Assert::same($storage->getById('c')?->getStatus(), OutboxStatus::Published);
-    }
-
-    public function acknowledgesOneMessageAtATimeOnAPlainStorage(): void
-    {
-        $storage = new PlainStorage();
-        $storage->save($this->pending(id: 'a', type: 'ab.exposure', payload: '{"experiment":"x"}'));
-        $storage->save($this->pending(id: 'b', type: 'ab.exposure', payload: '{"experiment":"y"}'));
-
-        $result = $this->exporter((new Writers())->factory(), storage: $storage)->export();
-
-        Assert::same($result->published, 2);
-        Assert::same($storage->acknowledged, ['a', 'b']);
-        Assert::same($storage->getById('a')?->getStatus(), OutboxStatus::Published);
-        Assert::same($storage->getById('b')?->getStatus(), OutboxStatus::Published);
     }
 
     public function aFailedGroupIsNotAcknowledgedAsABatch(): void
@@ -222,9 +208,9 @@ final class ClickHouseOutboxExporterTest
      * predicate itself: the message is claimed, discarded in PHP and written
      * back as `Pending`.
      */
-    public function skipsMessagesNotReadyForRetryOnAPlainStorage(): void
+    public function skipsMessagesNotReadyForRetryOnAStorageThatHandsThemOut(): void
     {
-        $storage = new PlainStorage();
+        $storage = new EagerStorage();
         $storage->save($this->pending(
             id: 'a',
             type: 'ab.exposure',
@@ -320,9 +306,9 @@ final class ClickHouseOutboxExporterTest
         Assert::same($result->published, 1);
     }
 
-    public function skipsNotReadyMessageThatPrecedesAReadyOneOnAPlainStorage(): void
+    public function skipsNotReadyMessageThatPrecedesAReadyOneOnAStorageThatHandsThemOut(): void
     {
-        $storage = new PlainStorage();
+        $storage = new EagerStorage();
         $storage->save($this->pending(
             id: 'not-ready',
             type: 'ab.exposure',
@@ -822,10 +808,10 @@ final class ClickHouseOutboxExporterTest
         Assert::same($this->statusOf($inner, 'other-spent'), OutboxStatus::Failed);
     }
 
-    public function aFailingSaveOfANotReadyMessageReleasesTheRestOfTheBatch(): void
+    public function aFailingReleaseOfANotReadyMessageReleasesTheRestOfTheBatch(): void
     {
         $inner = new InMemoryStorage();
-        $storage = new PlainFlakyStorage(new FlakyStorage($inner, FlakyStorage::SAVE));
+        $storage = new EagerStorage(new FlakyStorage($inner, FlakyStorage::RELEASE));
         $inner->save($this->pending(
             id: 'backing-off',
             type: 'ab.exposure',
@@ -844,7 +830,7 @@ final class ClickHouseOutboxExporterTest
         }
 
         Assert::notNull($thrown);
-        Assert::same($thrown->getMessage(), 'save() failed');
+        Assert::same($thrown->getMessage(), 'release() failed');
         Assert::same($this->statusOf($inner, 'backing-off'), OutboxStatus::Pending);
         Assert::same($inner->getById('backing-off')?->getAttempts(), 1);
         Assert::same($this->statusOf($inner, 'fresh'), OutboxStatus::Pending);
@@ -882,7 +868,7 @@ final class ClickHouseOutboxExporterTest
         // Never attempted: released as it was claimed.
         Assert::same($this->statusOf($inner, 'c'), OutboxStatus::Pending);
         Assert::same($inner->getById('c')?->getAttempts(), 0);
-        Assert::same($storage->writes, ['markPublishedBatch', 'save', 'save', 'save']);
+        Assert::same($storage->writes, ['markPublishedBatch', 'release', 'release', 'release']);
     }
 
     public function anAcknowledgedGroupStaysPublishedWhenALaterGroupAborts(): void
@@ -906,39 +892,12 @@ final class ClickHouseOutboxExporterTest
         // delivered message would be delivered again.
         Assert::same($this->statusOf($inner, 'a'), OutboxStatus::Published);
         Assert::same($this->statusOf($inner, 'c'), OutboxStatus::Pending);
-        Assert::same($storage->writes, ['markPublishedBatch', 'markPublishedBatch', 'save']);
-    }
-
-    public function aFailingPerMessageAcknowledgementPutsTheWholeGroupBackAsPending(): void
-    {
-        $inner = new InMemoryStorage();
-        $flaky = new FlakyStorage($inner, FlakyStorage::MARK_PUBLISHED);
-        $storage = new PlainFlakyStorage($flaky);
-        $inner->save($this->pending(id: 'a', type: 'ab.exposure', payload: '{"experiment":"x"}'));
-        $inner->save($this->pending(id: 'b', type: 'ab.exposure', payload: '{"experiment":"y"}'));
-
-        $thrown = null;
-
-        try {
-            $this->exporter((new Writers())->factory(), storage: $storage)->export();
-        } catch (StorageDown $e) {
-            $thrown = $e;
-        }
-
-        Assert::notNull($thrown);
-        Assert::same($thrown->getMessage(), 'markPublished() failed');
-        // 'a' failed to acknowledge, so 'b' was never tried: both are
-        // released with the attempt they spent.
-        Assert::same($this->statusOf($inner, 'a'), OutboxStatus::Pending);
-        Assert::same($this->statusOf($inner, 'b'), OutboxStatus::Pending);
-        Assert::same($inner->getById('a')?->getAttempts(), 1);
-        Assert::same($inner->getById('b')?->getAttempts(), 1);
-        Assert::same($flaky->writes, ['markPublished', 'save', 'save']);
+        Assert::same($storage->writes, ['markPublishedBatch', 'markPublishedBatch', 'release']);
     }
 
     public function aStorageFailureWhilePersistingAWriteFailurePropagatesAndReleases(): void
     {
-        [$storage, $inner] = $this->flaky(FlakyStorage::SAVE);
+        [$storage, $inner] = $this->flaky(FlakyStorage::RELEASE);
         $inner->save($this->pending(id: 'a', type: 'ab.exposure', payload: '{"experiment":"x"}'));
         $inner->save($this->pending(id: 'b', type: 'ab.exposure', payload: '{"experiment":"y"}'));
         $inner->save($this->pending(id: 'c', type: 'ab.conversion', payload: '{"experiment":"x","goal":"buy"}'));
@@ -956,7 +915,7 @@ final class ClickHouseOutboxExporterTest
         }
 
         Assert::notNull($thrown);
-        Assert::same($thrown->getMessage(), 'save() failed');
+        Assert::same($thrown->getMessage(), 'release() failed');
         Assert::same($this->statusOf($inner, 'a'), OutboxStatus::Pending);
         Assert::same($inner->getById('a')?->getAttempts(), 1);
         Assert::same($this->statusOf($inner, 'b'), OutboxStatus::Pending);
@@ -966,7 +925,7 @@ final class ClickHouseOutboxExporterTest
 
     public function aStorageFailureWhilePersistingARouteFailurePropagatesAndReleases(): void
     {
-        [$storage, $inner] = $this->flaky(FlakyStorage::SAVE);
+        [$storage, $inner] = $this->flaky(FlakyStorage::RELEASE);
         $inner->save($this->pending(id: 'unroutable', type: 'ab.exposure', payload: '{}'));
         $inner->save($this->pending(id: 'fresh', type: 'ab.exposure', payload: '{"experiment":"x"}'));
         $decider = new class implements FailureDeciderInterface {
@@ -985,7 +944,7 @@ final class ClickHouseOutboxExporterTest
         }
 
         Assert::notNull($thrown);
-        Assert::same($thrown->getMessage(), 'save() failed');
+        Assert::same($thrown->getMessage(), 'release() failed');
         Assert::same($this->statusOf($inner, 'unroutable'), OutboxStatus::Pending);
         Assert::same($inner->getById('unroutable')?->getAttempts(), 1);
         Assert::same($this->statusOf($inner, 'fresh'), OutboxStatus::Pending);
@@ -1025,7 +984,7 @@ final class ClickHouseOutboxExporterTest
 
     public function aReleaseThatFailsIsLoggedAndTheOriginalExceptionStillPropagates(): void
     {
-        [$storage, $inner] = $this->flaky(FlakyStorage::SAVE, failures: PHP_INT_MAX);
+        [$storage, $inner] = $this->flaky(FlakyStorage::RELEASE, failures: PHP_INT_MAX);
         $inner->save($this->pending(
             id: 'backing-off',
             type: 'ab.exposure',
@@ -1035,7 +994,7 @@ final class ClickHouseOutboxExporterTest
         ));
         $inner->save($this->pending(id: 'fresh', type: 'ab.exposure', payload: '{"experiment":"x"}'));
         $inner->save($this->pending(id: 'spent', type: 'ab.exposure', payload: '{"experiment":"x"}', attempts: 3));
-        $plain = new PlainFlakyStorage($storage);
+        $plain = new EagerStorage($storage);
         $logger = $this->logger();
 
         $thrown = null;
@@ -1047,7 +1006,7 @@ final class ClickHouseOutboxExporterTest
         }
 
         Assert::notNull($thrown);
-        Assert::same($thrown->getMessage(), 'save() failed');
+        Assert::same($thrown->getMessage(), 'release() failed');
         // A storage that never recovers cannot be told anything: the
         // rows stay Processing, and each failed release is one error line
         // — the exception the caller gets is still the first one.
@@ -1062,14 +1021,14 @@ final class ClickHouseOutboxExporterTest
             'messageId' => 'backing-off',
             'type' => 'ab.exposure',
             'exception' => StorageDown::class,
-            'error' => 'save() failed',
+            'error' => 'release() failed',
         ]);
         Assert::same($errors[1]['context']['messageId'], 'fresh');
     }
 
     public function aSuccessfulRunPerformsNoRelease(): void
     {
-        [$storage, $inner] = $this->flaky(FlakyStorage::SAVE, failures: 0);
+        [$storage, $inner] = $this->flaky(FlakyStorage::RELEASE, failures: 0);
         $inner->save($this->pending(id: 'a', type: 'ab.exposure', payload: '{"experiment":"x"}'));
         $inner->save($this->pending(id: 'spent', type: 'ab.conversion', payload: '{"experiment":"x","goal":"buy"}', attempts: 3));
 
@@ -1095,12 +1054,12 @@ final class ClickHouseOutboxExporterTest
         // drawing the two methods separately would waste half the
         // acknowledgement runs on a method the exporter never calls.
         if ($failing === 'acknowledge') {
-            $failing = $batchStorage ? FlakyStorage::MARK_PUBLISHED_BATCH : FlakyStorage::MARK_PUBLISHED;
+            $failing = FlakyStorage::MARK_PUBLISHED_BATCH;
         }
 
         $inner = new InMemoryStorage();
         $flaky = new FlakyStorage($inner, $failing);
-        $storage = $batchStorage ? $flaky : new PlainFlakyStorage($flaky);
+        $storage = $batchStorage ? $flaky : new EagerStorage($flaky);
 
         foreach ($specs as $index => $spec) {
             $inner->save($this->pending(
@@ -1129,9 +1088,9 @@ final class ClickHouseOutboxExporterTest
         // about half its share, so a seed cannot trip it.
         Classify::cover($aborted, 'batch aborted', 10.0);
         Classify::cover(!$aborted, 'failing write never reached', 40.0);
-        Classify::cover($aborted && $failing === FlakyStorage::SAVE, 'aborted on save', 3.0);
+        Classify::cover($aborted && $failing === FlakyStorage::RELEASE, 'aborted on save', 3.0);
         Classify::cover($aborted && $failing === FlakyStorage::MARK_FAILED, 'aborted on markFailed', 3.0);
-        Classify::cover($aborted && \in_array($failing, [FlakyStorage::MARK_PUBLISHED, FlakyStorage::MARK_PUBLISHED_BATCH], strict: true), 'aborted on acknowledgement', 2.5);
+        Classify::cover($aborted && $failing === FlakyStorage::MARK_PUBLISHED_BATCH, 'aborted on acknowledgement', 2.5);
 
         foreach ($specs as $index => $spec) {
             $message = $inner->getById('m' . $index);
@@ -1170,7 +1129,7 @@ final class ClickHouseOutboxExporterTest
             // more often than markFailed(); the gates above were measured
             // with this weighting.
             'failing' => Gen::frequency([
-                [3, Gen::constant(FlakyStorage::SAVE)],
+                [3, Gen::constant(FlakyStorage::RELEASE)],
                 [1, Gen::constant(FlakyStorage::MARK_FAILED)],
                 [2, Gen::constant('acknowledge')],
             ]),
@@ -1190,7 +1149,7 @@ final class ClickHouseOutboxExporterTest
         ];
         yield 'save fails while recording a ClickHouse outage' => [
             [['type' => 'ab.exposure', 'routable' => true, 'attempts' => 0], ['type' => 'ab.exposure', 'routable' => false, 'attempts' => 0]],
-            FlakyStorage::SAVE,
+            FlakyStorage::RELEASE,
             true,
             true,
         ];
@@ -1200,7 +1159,49 @@ final class ClickHouseOutboxExporterTest
             false,
             false,
         ];
-        yield 'empty batch' => [[], FlakyStorage::SAVE, false, true];
+        yield 'empty batch' => [[], FlakyStorage::RELEASE, false, true];
+    }
+
+    /**
+     * The claim was released as stale and taken over while the batch was in
+     * flight. The storage refuses both writes; the exporter reports what it
+     * decided, logs the refusal and does not treat it as a storage failure.
+     */
+    public function aLostClaimIsLoggedAndDoesNotAbortTheBatch(): void
+    {
+        $storage = new RefusingStorage();
+        $storage->save($this->pending(id: 'unroutable', type: 'ab.exposure', payload: '{}'));
+        $storage->save($this->pending(id: 'retried', type: 'ab.exposure', payload: '{"experiment":"x"}'));
+        $writers = new Writers(failTables: ['ab_exposures' => new ClickHouseWriteException('down')]);
+        $logger = $this->logger();
+
+        $result = $this->exporter($writers->factory(), logger: $logger, storage: $storage)->export();
+
+        Assert::same($result->terminalFailed, 1);
+        Assert::same($result->retryScheduled, 1);
+        Assert::same($storage->refused, ['markFailed:unroutable', 'release:retried']);
+        $lost = array_values(array_filter(
+            $this->logRecords(),
+            static fn(array $r): bool => $r['message'] === 'ClickHouse outbox message claim was lost before its outcome was recorded',
+        ));
+        Assert::same(array_column($lost, 'level'), ['warning', 'warning']);
+        Assert::same($lost[0]['context'], ['messageId' => 'unroutable', 'type' => 'ab.exposure', 'attempts' => 1, 'write' => 'markFailed']);
+        Assert::same($lost[1]['context'], ['messageId' => 'retried', 'type' => 'ab.exposure', 'attempts' => 1, 'write' => 'release']);
+    }
+
+    public function anAcceptedOutcomeLogsNoLostClaim(): void
+    {
+        $this->storage->save($this->pending(id: 'unroutable', type: 'ab.exposure', payload: '{}'));
+        $this->storage->save($this->pending(id: 'retried', type: 'ab.exposure', payload: '{"experiment":"x"}'));
+        $writers = new Writers(failTables: ['ab_exposures' => new ClickHouseWriteException('down')]);
+        $logger = $this->logger();
+
+        $this->exporter($writers->factory(), logger: $logger)->export();
+
+        Assert::same(
+            array_values(array_filter(array_column($this->logRecords(), 'message'), static fn(string $m): bool => str_contains($m, 'claim was lost'))),
+            [],
+        );
     }
 
     private function exporter(

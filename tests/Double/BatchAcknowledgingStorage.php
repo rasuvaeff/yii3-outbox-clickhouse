@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3OutboxClickHouse\Tests\Double;
 
-use Rasuvaeff\Yii3Outbox\BatchAcknowledgingStorageInterface;
-use Rasuvaeff\Yii3Outbox\InMemoryStorage;
-use Rasuvaeff\Yii3Outbox\OutboxMessage;
+use DateTimeImmutable;
+use Rasuvaeff\Outbox\InMemoryStorage;
+use Rasuvaeff\Outbox\OutboxMessage;
+use Rasuvaeff\Outbox\StorageInterface;
 
 /**
  * An {@see InMemoryStorage} that records how it is acknowledged: every
@@ -14,7 +15,7 @@ use Rasuvaeff\Yii3Outbox\OutboxMessage;
  * `markPublished()` call by id. The exporter must use the former for a
  * successful group and never the latter.
  */
-final class BatchAcknowledgingStorage implements BatchAcknowledgingStorageInterface
+final class BatchAcknowledgingStorage implements StorageInterface
 {
     /** @var list<list<string>> */
     public array $batches = [];
@@ -25,21 +26,21 @@ final class BatchAcknowledgingStorage implements BatchAcknowledgingStorageInterf
     public function __construct(private readonly InMemoryStorage $inner = new InMemoryStorage()) {}
 
     #[\Override]
-    public function save(OutboxMessage $message): void
+    public function claimReady(DateTimeImmutable $readyThreshold, int $maxAttempts, array $types = [], int $limit = 1000): array
     {
-        $this->inner->save($message);
+        return $this->inner->claimReady($readyThreshold, $maxAttempts, $types, $limit);
     }
 
     #[\Override]
-    public function findPending(array $types = [], int $limit = 1000): array
+    public function release(OutboxMessage $message): bool
     {
-        return $this->inner->findPending($types, $limit);
+        return $this->inner->release($message);
     }
 
     #[\Override]
-    public function claim(array $types = [], int $limit = 1000): array
+    public function markFailed(OutboxMessage $message): bool
     {
-        return $this->inner->claim($types, $limit);
+        return $this->inner->markFailed($message);
     }
 
     #[\Override]
@@ -57,9 +58,21 @@ final class BatchAcknowledgingStorage implements BatchAcknowledgingStorageInterf
     }
 
     #[\Override]
-    public function markFailed(OutboxMessage $message): void
+    public function save(OutboxMessage $message): void
     {
-        $this->inner->markFailed($message);
+        $this->inner->save($message);
+    }
+
+    #[\Override]
+    public function saveBatch(array $messages): void
+    {
+        $this->inner->saveBatch($messages);
+    }
+
+    #[\Override]
+    public function findPending(array $types = [], int $limit = 1000): array
+    {
+        return $this->inner->findPending($types, $limit);
     }
 
     #[\Override]

@@ -6,9 +6,9 @@ require __DIR__ . '/../vendor/autoload.php';
 
 use Psr\Clock\ClockInterface;
 use Rasuvaeff\ClickHouseToolkit\ClickHouseWriterInterface;
-use Rasuvaeff\Yii3Outbox\InMemoryStorage;
-use Rasuvaeff\Yii3Outbox\Outbox;
-use Rasuvaeff\Yii3Outbox\RetryPolicy;
+use Rasuvaeff\Outbox\InMemoryStorage;
+use Rasuvaeff\Outbox\Outbox;
+use Rasuvaeff\Outbox\RetryPolicy;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseOutboxExporter;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseWriterFactoryInterface;
 use Rasuvaeff\Yii3OutboxClickHouse\MapClickHouseMessageRouter;

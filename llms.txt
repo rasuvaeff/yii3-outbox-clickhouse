@@ -1,6 +1,6 @@
 # rasuvaeff/yii3-outbox-clickhouse
 
-Domain-agnostic batched ClickHouse exporter for `rasuvaeff/yii3-outbox`.
+Domain-agnostic batched ClickHouse exporter for `rasuvaeff/outbox`.
 
 ## Install
 
@@ -18,28 +18,30 @@ Needs a PSR-18 client + PSR-17 factories (e.g. guzzlehttp/guzzle).
 - `ClickHouseOutboxExporter::exportOrFail(?int $limit = null): ClickHouseExportResult`
   keeps the same batching logic but throws `Exception\ClickHouseExportException`
   when the finished batch contains retryable or terminal failures.
-- Claims via `claimReady()` when the storage implements
-  `Rasuvaeff\Yii3Outbox\RetryAwareStorageInterface` (yii3-outbox-db >= 2.2.0),
-  so messages still in backoff are never claimed and never written back;
-  falls back to `claim()` otherwise. Requires `rasuvaeff/yii3-outbox` ^1.6.
-  Consequence: `$result->skipped` is 0 against a retry-aware storage.
-- Acknowledges a successful group with one `markPublishedBatch()` call when the
-  storage implements `Rasuvaeff\Yii3Outbox\BatchAcknowledgingStorageInterface`
-  (yii3-outbox-db >= 2.3.0); one `markPublished()` per message otherwise.
-  Keep-vs-delete of acknowledged rows is the storage's setting
-  (`DbOutboxStorage(deletePublished: true)`), not the exporter's.
+- Claims via `StorageInterface::claimReady()` (core `rasuvaeff/outbox` ^0.1),
+  so messages still in backoff are never claimed and never written back.
+  Consequence: `$result->skipped` is 0 unless the storage hands a message out
+  early.
+- Acknowledges a successful group with one `markPublishedBatch()` call, not
+  bound to the claim. Keep-vs-delete of acknowledged rows is the storage's
+  setting (`DbOutboxStorage(deletePublished: true)`), not the exporter's.
   `ClickHouseExportGroupResult::$published` = messages written to ClickHouse.
-- Scopes the poll to `router->handledTypes()` via `claim($types, $limit)` — the
-  atomic fetch, so two exporter workers never pick up the same message. Other
-  consumers of the same outbox must claim disjoint types: `claim()` gives a
-  message to exactly one caller, so an overlapping type reaches only one of them.
+- Every other outcome is `release()` (stays Pending) or `markFailed()`. Both
+  return `false` when the claim is gone (released as stale and taken over, row
+  deleted): the exporter logs the warning
+  `ClickHouse outbox message claim was lost before its outcome was recorded`
+  and moves on; counters still report what the batch decided.
+- Scopes the poll to `router->handledTypes()` — the atomic claim, so two
+  exporter workers never pick up the same message. Other consumers of the same
+  outbox must claim disjoint types: a claim gives a message to exactly one
+  caller, so an overlapping type reaches only one of them.
 - Route/decode errors (`ClickHouseRouteException`) are terminal → `markFailed`.
-  Transport errors (`ClickHouseWriteException`) are retryable → `save` (stays
+  Transport errors (`ClickHouseWriteException`) are retryable → `release` (stays
   Pending). `export()` never throws on a ClickHouse outage.
-- A *storage* failure (`save`/`markFailed`/acknowledgement throws) propagates
+- A *storage* failure (`release`/`markFailed`/acknowledgement throws) propagates
   out of `export()`, after every claimed-but-unresolved message is released:
   `Pending` (with the spent attempt, if the write happened) or `Failed` when
-  out of attempts — the same contract as `Processor` in yii3-outbox. A group
+  out of attempts — the same contract as `Processor` in the core. A group
   written to ClickHouse but not acknowledged goes back to `Pending`
   (at-least-once). The release is best-effort: what it cannot move is logged
   (`Failed to release a claimed ClickHouse outbox message`) and stays
@@ -94,10 +96,10 @@ Needs a PSR-18 client + PSR-17 factories (e.g. guzzlehttp/guzzle).
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseOutboxExporter;
 use Rasuvaeff\Yii3OutboxClickHouse\DefaultClickHouseWriterFactory;
 use Rasuvaeff\Yii3OutboxClickHouse\MapClickHouseMessageRouter;
-use Rasuvaeff\Yii3Outbox\RetryPolicy;
+use Rasuvaeff\Outbox\RetryPolicy;
 
 $exporter = new ClickHouseOutboxExporter(
-    storage: $storage,                 // yii3-outbox StorageInterface
+    storage: $storage,                 // outbox StorageInterface
     router: new MapClickHouseMessageRouter(routes: [
         'ab.exposure' => ['table' => 'ab_exposures', 'columns' => ['event_id', 'experiment', 'variant']],
     ]),

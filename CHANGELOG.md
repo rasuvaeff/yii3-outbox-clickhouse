@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Version 2.0.0. See UPGRADE.md.
+
+- **Breaking:** the core is now `rasuvaeff/outbox` ^0.1 (namespace `Rasuvaeff\Outbox`) instead of `rasuvaeff/yii3-outbox`. This package keeps its name and namespace.
+- **Breaking:** the exporter needs a storage of the new core: it always claims through `claimReady()` and acknowledges through `markPublishedBatch()`. The fallbacks to `claim()` and to one `markPublished()` per message are gone.
+- Fixed: a retry or a failure recorded by a batch that had lost its claim could return a message another worker had published to `Pending` or mark it `Failed`, and wrote back a row deleted meanwhile. The exporter now records them with `release()` and `markFailed()`, which the storage refuses once the claim is gone (rasuvaeff/yii3-outbox#52).
+- Added: a refused outcome is logged as the warning `ClickHouse outbox message claim was lost before its outcome was recorded`.
+
 ## 1.7.0 — 2026-11-29
 
 - Enh #39: Add PHP 8.6 support.

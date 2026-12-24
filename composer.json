@@ -28,7 +28,7 @@
         "psr/clock": "^1.0",
         "psr/log": "^3.0",
         "rasuvaeff/clickhouse-toolkit": "^1.6",
-        "rasuvaeff/yii3-outbox": "^1.6",
+        "rasuvaeff/outbox": "^0.1",
         "symfony/console": "^6.4 || ^7.0"
     },
     "require-dev": {
@@ -50,6 +50,18 @@
     "suggest": {
         "ext-pcntl": "Lets outbox:clickhouse:export finish the current batch on SIGTERM/SIGINT instead of being killed mid-flight"
     },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../outbox",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "rasuvaeff/outbox": "0.1.0"
+                }
+            }
+        }
+    ],
     "autoload": {
         "psr-4": {
             "Rasuvaeff\\Yii3OutboxClickHouse\\": "src/"
@@ -82,7 +94,7 @@
     },
     "extra": {
         "branch-alias": {
-            "dev-master": "1.x-dev"
+            "dev-master": "2.x-dev"
         },
         "config-plugin": {
             "di": "di.php",

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3OutboxClickHouse;
 
 use InvalidArgumentException;
-use Rasuvaeff\Yii3Outbox\OutboxMessage;
+use Rasuvaeff\Outbox\OutboxMessage;
 use Rasuvaeff\Yii3OutboxClickHouse\Exception\ClickHouseRouteException;
 
 /**

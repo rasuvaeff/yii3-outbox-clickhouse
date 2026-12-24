@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3OutboxClickHouse;
 
-use Rasuvaeff\Yii3Outbox\OutboxMessage;
+use Rasuvaeff\Outbox\OutboxMessage;
 use Rasuvaeff\Yii3OutboxClickHouse\Exception\ClickHouseRouteException;
 
 /**
@@ -21,10 +21,10 @@ interface ClickHouseMessageRouterInterface
 
     /**
      * Message types this router can handle, used to scope the exporter's poll
-     * ({@see \Rasuvaeff\Yii3Outbox\StorageInterface::claim()}). Return an
+     * ({@see \Rasuvaeff\Outbox\StorageInterface::claimReady()}). Return an
      * empty list to handle every type (no scoping).
      *
-     * Because `claim()` hands each message to exactly one caller, this list must
+     * Because `claimReady()` hands each message to exactly one caller, this list must
      * not overlap with the types any other consumer of the same outbox claims —
      * an overlapping message reaches only whichever worker claimed it first.
      *
