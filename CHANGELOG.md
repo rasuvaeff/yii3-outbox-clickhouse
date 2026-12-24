@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 — 2026-12-24
 
-Version 2.0.0. See UPGRADE.md.
+See UPGRADE.md.
 
 - **Breaking:** the core is now `rasuvaeff/outbox` ^0.1 (namespace `Rasuvaeff\Outbox`) instead of `rasuvaeff/yii3-outbox`. This package keeps its name and namespace.
 - **Breaking:** the exporter needs a storage of the new core: it always claims through `claimReady()` and acknowledges through `markPublishedBatch()`. The fallbacks to `claim()` and to one `markPublished()` per message are gone.
