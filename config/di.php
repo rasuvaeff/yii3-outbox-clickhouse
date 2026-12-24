@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 use Psr\Clock\ClockInterface;
 use Rasuvaeff\ClickHouseToolkit\ClickHouseClientFactory;
-use Rasuvaeff\Yii3Outbox\RetryPolicy;
-use Rasuvaeff\Yii3Outbox\StorageInterface;
+use Rasuvaeff\Outbox\RetryPolicy;
+use Rasuvaeff\Outbox\StorageInterface;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseMessageRouterInterface;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseOutboxExporter;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseOutboxExportRunner;

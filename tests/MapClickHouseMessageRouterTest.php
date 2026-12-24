@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3OutboxClickHouse\Tests;
 
 use InvalidArgumentException;
-use Rasuvaeff\Yii3Outbox\OutboxMessage;
-use Rasuvaeff\Yii3Outbox\OutboxStatus;
+use Rasuvaeff\Outbox\OutboxMessage;
+use Rasuvaeff\Outbox\OutboxStatus;
 use Rasuvaeff\Yii3OutboxClickHouse\Exception\ClickHouseRouteException;
 use Rasuvaeff\Yii3OutboxClickHouse\MapClickHouseMessageRouter;
 use Testo\Assert;
@@ -31,7 +31,7 @@ final class MapClickHouseMessageRouterTest
 
     public function rejectsAnEmptyRouteMap(): void
     {
-        // An empty map makes handledTypes() return [], which claim() reads as
+        // An empty map makes handledTypes() return [], which claimReady() reads as
         // "every type": the exporter would drain the whole outbox — other
         // consumers' messages included — and terminally fail each one.
         Expect::exception(InvalidArgumentException::class)

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3OutboxClickHouse;
 
-use Rasuvaeff\Yii3Outbox\OutboxMessage;
+use Rasuvaeff\Outbox\OutboxMessage;
 use Rasuvaeff\Yii3OutboxClickHouse\Exception\ClickHouseRouteException;
 
 /**
@@ -13,7 +13,7 @@ use Rasuvaeff\Yii3OutboxClickHouse\Exception\ClickHouseRouteException;
  * ({@see \Rasuvaeff\ClickHouseToolkit\ClickHouseWriteException}) and any other
  * error are retryable. The cap belongs to the caller, not to this class:
  * {@see ClickHouseOutboxExporter} turns a retryable verdict into a terminal one
- * once {@see \Rasuvaeff\Yii3Outbox\RetryPolicy} has no attempts left, so a
+ * once {@see \Rasuvaeff\Outbox\RetryPolicy} has no attempts left, so a
  * genuine code bug lands in `Failed` rather than retrying forever.
  *
  * @api

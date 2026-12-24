@@ -5,29 +5,28 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3OutboxClickHouse\Tests\Double;
 
 use DateTimeImmutable;
-use Rasuvaeff\Yii3Outbox\BatchAcknowledgingStorageInterface;
-use Rasuvaeff\Yii3Outbox\InMemoryStorage;
-use Rasuvaeff\Yii3Outbox\OutboxMessage;
-use Rasuvaeff\Yii3Outbox\RetryAwareStorageInterface;
+use Rasuvaeff\Outbox\InMemoryStorage;
+use Rasuvaeff\Outbox\OutboxMessage;
+use Rasuvaeff\Outbox\StorageInterface;
 
 /**
- * An {@see InMemoryStorage} whose writes fail on demand: after $after
+ * An {@see InMemoryStorage} whose worker writes fail on demand: after $after
  * successful calls of $failing, the next $failures calls throw
  * {@see StorageDown}, and later ones go through. With `PHP_INT_MAX` failures
  * the storage never recovers, which is how a test reaches the release's own
  * error path.
  *
- * Reads (`claim*`, `getById`, `findPending`) never fail: the batch under test
- * must have been claimed for its release to matter.
+ * `save()` and the reads never fail: the batch under test must have been
+ * recorded and claimed for its release to matter.
  */
-final class FlakyStorage implements RetryAwareStorageInterface, BatchAcknowledgingStorageInterface
+final class FlakyStorage implements StorageInterface
 {
-    public const string SAVE = 'save';
+    public const string RELEASE = 'release';
     public const string MARK_FAILED = 'markFailed';
     public const string MARK_PUBLISHED = 'markPublished';
     public const string MARK_PUBLISHED_BATCH = 'markPublishedBatch';
 
-    /** @var list<string> every write, by method name, in call order — thrown or not */
+    /** @var list<string> every worker write, by method name, in call order — thrown or not */
     public array $writes = [];
 
     public function __construct(
@@ -59,17 +58,25 @@ final class FlakyStorage implements RetryAwareStorageInterface, BatchAcknowledgi
     }
 
     #[\Override]
-    public function save(OutboxMessage $message): void
+    public function claimReady(DateTimeImmutable $readyThreshold, int $maxAttempts, array $types = [], int $limit = 1000): array
     {
-        $this->write(self::SAVE);
-        $this->inner->save($message);
+        return $this->inner->claimReady($readyThreshold, $maxAttempts, $types, $limit);
     }
 
     #[\Override]
-    public function markFailed(OutboxMessage $message): void
+    public function release(OutboxMessage $message): bool
+    {
+        $this->write(self::RELEASE);
+
+        return $this->inner->release($message);
+    }
+
+    #[\Override]
+    public function markFailed(OutboxMessage $message): bool
     {
         $this->write(self::MARK_FAILED);
-        $this->inner->markFailed($message);
+
+        return $this->inner->markFailed($message);
     }
 
     #[\Override]
@@ -87,21 +94,21 @@ final class FlakyStorage implements RetryAwareStorageInterface, BatchAcknowledgi
     }
 
     #[\Override]
+    public function save(OutboxMessage $message): void
+    {
+        $this->inner->save($message);
+    }
+
+    #[\Override]
+    public function saveBatch(array $messages): void
+    {
+        $this->inner->saveBatch($messages);
+    }
+
+    #[\Override]
     public function findPending(array $types = [], int $limit = 1000): array
     {
         return $this->inner->findPending($types, $limit);
-    }
-
-    #[\Override]
-    public function claim(array $types = [], int $limit = 1000): array
-    {
-        return $this->inner->claim($types, $limit);
-    }
-
-    #[\Override]
-    public function claimReady(DateTimeImmutable $readyThreshold, int $maxAttempts, array $types = [], int $limit = 1000): array
-    {
-        return $this->inner->claimReady($readyThreshold, $maxAttempts, $types, $limit);
     }
 
     #[\Override]

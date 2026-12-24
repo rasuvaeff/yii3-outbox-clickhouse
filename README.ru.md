@@ -9,7 +9,7 @@
 [English version](README.md)
 
 Пакетный экспортёр в ClickHouse для
-[`rasuvaeff/yii3-outbox`](https://github.com/rasuvaeff/yii3-outbox). Воркер
+[`rasuvaeff/outbox`](https://github.com/rasuvaeff/outbox). Воркер
 вычитывает outbox и делает крупные пакетные вставки в ClickHouse, поэтому путь
 запроса остаётся быстрым и надёжным, а сбои ClickHouse поглощаются механизмами
 retry'а outbox'а. **Domain-агностичен** — переиспользуйте его для A/B-аналитики,
@@ -29,7 +29,7 @@ retry'а outbox'а. **Domain-агностичен** — переиспользу
 ## Требования
 
 - PHP 8.3+
-- `rasuvaeff/yii3-outbox` ^1.6, `rasuvaeff/clickhouse-toolkit` ^1.6
+- `rasuvaeff/outbox` ^0.1, `rasuvaeff/clickhouse-toolkit` ^1.6
 - `symfony/console` ^6.4 || ^7.0 — жёсткая зависимость, ставится каждому
   потребителю; на ней построена команда воркера
 - PSR-18 HTTP-клиент + PSR-17 фабрики (например `guzzlehttp/guzzle`)
@@ -52,7 +52,7 @@ use Rasuvaeff\ClickHouseToolkit\ClickHouseConfig;
 use Rasuvaeff\Yii3OutboxClickHouse\ClickHouseOutboxExporter;
 use Rasuvaeff\Yii3OutboxClickHouse\DefaultClickHouseWriterFactory;
 use Rasuvaeff\Yii3OutboxClickHouse\MapClickHouseMessageRouter;
-use Rasuvaeff\Yii3Outbox\RetryPolicy;
+use Rasuvaeff\Outbox\RetryPolicy;
 
 $router = new MapClickHouseMessageRouter(routes: [
     'ab.exposure' => [
@@ -62,7 +62,7 @@ $router = new MapClickHouseMessageRouter(routes: [
 ]);
 
 $exporter = new ClickHouseOutboxExporter(
-    storage: $storage,            // a yii3-outbox StorageInterface (e.g. yii3-outbox-db)
+    storage: $storage,            // an outbox StorageInterface (e.g. yii3-outbox-db)
     router: $router,
     retryPolicy: new RetryPolicy(maxAttempts: 5, delaySeconds: 30),
     clock: $clock,
@@ -173,12 +173,12 @@ RetryPolicy — это потолок, а не решающий: повторя�
 Ограничение по попыткам применяется к любому вердикту вашего decider'а.
 
 **Единственное, что `export()` не поглощает, — сбой хранилища.** Бросивший
-`markFailed()`, `save()` или подтверждение — упала OLTP-база, а не ClickHouse —
+`markFailed()`, `release()` или подтверждение — упала OLTP-база, а не ClickHouse —
 вылетает из `export()`, но только после того, как каждое сообщение, которое
-батч забрал и ещё не разрешил, освобождено: сохранено обратно как `Pending`
+батч забрал и ещё не разрешил, освобождено: возвращено в `Pending`
 (с потраченной попыткой, если запись уже произошла) или помечено `Failed`,
 если попыток не осталось. Это контракт, который держит `Processor` из
-`yii3-outbox`, и экспортёр держит его тоже — инцидент с хранилищем не
+ядра, и экспортёр держит его тоже — инцидент с хранилищем не
 оставляет полбатча в `Processing` для человека с raw SQL. Группа, чьи строки
 дошли до ClickHouse, но подтверждение не удалось, возвращается в `Pending` и
 будет записана снова — at-least-once, дедупликация по id события.
@@ -204,32 +204,37 @@ release a claimed ClickHouse outbox message`) и остаётся `Processing`, 
 
 ### Сообщения в backoff не захватываются
 
-Если внедрённое хранилище реализует `Rasuvaeff\Yii3Outbox\RetryAwareStorageInterface`
-(а `rasuvaeff/yii3-outbox-db` 2.2.0 реализует), экспортёр захватывает через
-`claimReady()`, и сообщение, у которого не истекла задержка повтора, из таблицы
-вообще не забирается. Раньше захватывались любые `Pending`-строки обслуживаемых
-типов, а неготовые тут же писались обратно: две записи на каждое отложенное
-сообщение за прогон, и каждое занимало слот в `fetchLimit`, который мог достаться
-готовому, — поэтому задержка экспорта росла вместе с очередью повторов.
-
-Хранилище без этого интерфейса продолжает работать: экспортёр откатывается на
-`claim()` и фильтрует в PHP, ровно как раньше.
+Экспортёр захватывает через `claimReady()`, поэтому сообщение, у которого не
+истекла задержка повтора, из таблицы вообще не забирается. Иначе захватывались
+бы любые `Pending`-строки обслуживаемых типов, а неготовые тут же писались бы
+обратно: две записи на каждое отложенное сообщение за прогон, и каждое занимало
+бы слот в `fetchLimit`, который мог достаться готовому, — задержка экспорта
+росла бы вместе с очередью повторов.
 
 Следствие, о котором стоит знать до настройки алертов: `ClickHouseExportResult::$skipped`
-с retry-aware хранилищем всегда `0`, потому что сообщения, которые он считал,
-больше не захватываются. Это никогда не была глубина очереди — это была
-впустую проделанная работа, и её не осталось. Чтобы знать, сколько сообщений
-ждёт, считайте `Pending`-строки со свежим `last_attempt_at`.
+равен `0`, пока хранилище не выдаст сообщение раньше срока, потому что
+сообщения, которые он считает, не захватываются. Это никогда не была глубина
+очереди. Чтобы знать, сколько сообщений ждёт, считайте `Pending`-строки со
+свежим `last_attempt_at`.
+
+### Потерянный захват ничего не меняет
+
+Любой исход, кроме подтверждения, идёт через `release()` или `markFailed()`
+хранилища, и оба отклоняются, когда захват потерян: cron освободил его как
+устаревший и сообщение забрал другой воркер, либо приложение удалило строку,
+пока батч был в работе. Тогда экспортёр пишет предупреждение
+(`ClickHouse outbox message claim was lost before its outcome was recorded`,
+с `messageId`, `type`, `attempts` и отклонённой записью `write`) и идёт дальше.
+Счётчики результата по-прежнему сообщают, что решил этот батч. Удалённая строка
+не записывается обратно, а сообщение, опубликованное другим воркером, не
+возвращается в `Pending` и не становится `Failed`.
 
 ### Группа подтверждается одним statement'ом
 
-Успешная группа раньше подтверждалась одним `markPublished()` на сообщение —
-с `rasuvaeff/yii3-outbox-db` это upsert на каждое, тысяча statements в
-OLTP-базе на группу из тысячи сообщений. Когда хранилище реализует
-`Rasuvaeff\Yii3Outbox\BatchAcknowledgingStorageInterface` — `yii3-outbox-db`
-2.3.0 реализует, — экспортёр подтверждает всю группу одним вызовом
-`markPublishedBatch()`, одним statement'ом. Хранилище без интерфейса
-подтверждается по одному сообщению, ровно как раньше.
+Успешная группа подтверждается одним вызовом `markPublishedBatch()` — с
+`rasuvaeff/yii3-outbox-db` это один statement на группу из тысячи сообщений, а
+не тысяча. Подтверждение не привязано к захвату: строки уже в ClickHouse,
+поэтому оно проходит, кто бы ни держал строку outbox к этому моменту.
 
 Остаётся ли подтверждённая строка в таблице как `Published` или удаляется —
 настройка хранилища, а не экспортёра: `yii3-outbox-db` даёт
@@ -243,8 +248,6 @@ claim'ов возвращает её в `Pending`, а `ReplacingMergeTree` сх�
 
 `ClickHouseExportGroupResult::$published` — число сообщений, записанных в
 ClickHouse, независимо от того, что затронуло подтверждение.
-
-Требует `rasuvaeff/yii3-outbox` ^1.6.
 
 ### Yii3 DI
 
@@ -276,7 +279,7 @@ return [
  Маршруты настраиваются в params — **по
 умолчанию карта пустая, и `MapClickHouseMessageRouter` её отвергает**. Это
 сделано намеренно: пустая карта не обслуживает ни одного типа, но пустой
-`handledTypes()` означает для `claim()` «все типы», поэтому экспортёр вычерпал
+`handledTypes()` означает для `claimReady()` «все типы», поэтому экспортёр вычерпал
 бы весь outbox — включая сообщения других консюмеров — и терминально завалил бы
 каждое из них за отсутствие маршрута. Настройте маршруты до запуска
 `outbox:clickhouse:export`:
@@ -310,9 +313,6 @@ return [
 ```bash
 make build
 ```
-
-Ядро `yii3-outbox` пока не опубликовано и подключается через path-репозиторий —
-см. [AGENTS.md](AGENTS.md) про запуск Docker с корнем монорепо.
 
 ## Лицензия
 

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3OutboxClickHouse\Tests;
 
-use Rasuvaeff\Yii3Outbox\OutboxMessage;
+use Rasuvaeff\Outbox\OutboxMessage;
 use Rasuvaeff\Yii3OutboxClickHouse\Exception\ClickHouseRouteException;
 use Rasuvaeff\Yii3OutboxClickHouse\JsonPayloadDecoder;
 use Testo\Assert;
