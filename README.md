@@ -26,7 +26,7 @@ request-scoped direct sink, see `rasuvaeff/yii3-ab-testing-clickhouse`.
 ## Requirements
 
 - PHP 8.3+
-- `rasuvaeff/outbox` ^0.1, `rasuvaeff/clickhouse-toolkit` ^1.6
+- `rasuvaeff/outbox` ^1.0, `rasuvaeff/clickhouse-toolkit` ^1.6
 - `symfony/console` ^6.4 || ^7.0 — a hard dependency, installed for every
   consumer; the worker command is built on it
 - A PSR-18 HTTP client + PSR-17 factories (e.g. `guzzlehttp/guzzle`)
@@ -59,7 +59,7 @@ $router = new MapClickHouseMessageRouter(routes: [
 ]);
 
 $exporter = new ClickHouseOutboxExporter(
-    storage: $storage,            // an outbox StorageInterface (e.g. yii3-outbox-db)
+    storage: $storage,            // an outbox StorageInterface (e.g. yii3-outbox-db, outbox-pdo)
     router: $router,
     retryPolicy: new RetryPolicy(maxAttempts: 5, delaySeconds: 30),
     clock: $clock,

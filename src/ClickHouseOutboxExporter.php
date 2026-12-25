@@ -224,7 +224,8 @@ final readonly class ClickHouseOutboxExporter
     private function claimBatch(\DateTimeImmutable $now, int $fetch): array
     {
         return $this->storage->claimReady(
-            readyThreshold: $this->retryPolicy->readyThreshold($now),
+            now: $now,
+            readyThresholds: $this->retryPolicy->readyThresholds($now),
             maxAttempts: $this->retryPolicy->getMaxAttempts(),
             types: $this->router->handledTypes(),
             limit: $fetch,

@@ -18,7 +18,7 @@ Needs a PSR-18 client + PSR-17 factories (e.g. guzzlehttp/guzzle).
 - `ClickHouseOutboxExporter::exportOrFail(?int $limit = null): ClickHouseExportResult`
   keeps the same batching logic but throws `Exception\ClickHouseExportException`
   when the finished batch contains retryable or terminal failures.
-- Claims via `StorageInterface::claimReady()` (core `rasuvaeff/outbox` ^0.1),
+- Claims via `StorageInterface::claimReady()` (core `rasuvaeff/outbox` ^1.0),
   so messages still in backoff are never claimed and never written back.
   Consequence: `$result->skipped` is 0 unless the storage hands a message out
   early.

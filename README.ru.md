@@ -29,7 +29,7 @@ retry'а outbox'а. **Domain-агностичен** — переиспользу
 ## Требования
 
 - PHP 8.3+
-- `rasuvaeff/outbox` ^0.1, `rasuvaeff/clickhouse-toolkit` ^1.6
+- `rasuvaeff/outbox` ^1.0, `rasuvaeff/clickhouse-toolkit` ^1.6
 - `symfony/console` ^6.4 || ^7.0 — жёсткая зависимость, ставится каждому
   потребителю; на ней построена команда воркера
 - PSR-18 HTTP-клиент + PSR-17 фабрики (например `guzzlehttp/guzzle`)
@@ -62,7 +62,7 @@ $router = new MapClickHouseMessageRouter(routes: [
 ]);
 
 $exporter = new ClickHouseOutboxExporter(
-    storage: $storage,            // an outbox StorageInterface (e.g. yii3-outbox-db)
+    storage: $storage,            // an outbox StorageInterface (e.g. yii3-outbox-db, outbox-pdo)
     router: $router,
     retryPolicy: new RetryPolicy(maxAttempts: 5, delaySeconds: 30),
     clock: $clock,
