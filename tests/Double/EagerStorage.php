@@ -11,7 +11,7 @@ use Rasuvaeff\Outbox\StorageInterface;
 
 /**
  * A storage that hands out a message whether or not its backoff has elapsed:
- * `claimReady()` ignores the threshold. The contract allows a backend to
+ * `claimReady()` ignores the thresholds. The contract allows a backend to
  * return more than asked, and this is how a test reaches the exporter's own
  * `isReadyForRetry()` check.
  */
@@ -20,9 +20,9 @@ final readonly class EagerStorage implements StorageInterface
     public function __construct(private StorageInterface $inner = new InMemoryStorage()) {}
 
     #[\Override]
-    public function claimReady(DateTimeImmutable $readyThreshold, int $maxAttempts, array $types = [], int $limit = 1000): array
+    public function claimReady(DateTimeImmutable $now, array $readyThresholds, int $maxAttempts, array $types = [], int $limit = 1000): array
     {
-        return $this->inner->claimReady(new DateTimeImmutable('2100-01-01 00:00:00'), $maxAttempts, $types, $limit);
+        return $this->inner->claimReady($now, [], $maxAttempts, $types, $limit);
     }
 
     #[\Override]

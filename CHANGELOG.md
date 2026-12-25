@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0 — 2026-12-25
+
+See UPGRADE.md.
+
+- Needs `rasuvaeff/outbox` ^1.0, and therefore a storage released for it (`rasuvaeff/yii3-outbox-db` ^4.0, `rasuvaeff/outbox-pdo` ^0.2). The exporter passes its own clock and the thresholds of its retry policy to the new `claimReady()`. The classes and the configuration of this package are unchanged.
+
 ## 2.0.0 — 2026-12-24
 
 See UPGRADE.md.

@@ -69,6 +69,29 @@ final class ClickHouseOutboxExporterTest
         Assert::same($result->skipped, 0);
     }
 
+    /**
+     * The claim carries the exporter's own clock and the policy's thresholds:
+     * the storage stamps the claim with that moment and holds back what the
+     * thresholds say, and has nothing else to go by.
+     */
+    public function claimsWithItsOwnClockAndTheThresholdsOfThePolicy(): void
+    {
+        $storage = Understudy::delegate(StorageInterface::class, $this->storage);
+
+        $this->exporter((new Writers())->factory(), storage: $storage)->export(limit: 7);
+
+        $calls = Understudy::calls(static fn() => $storage->claimReady(Arg::any(), Arg::any(), Arg::any(), Arg::any(), Arg::any()));
+        Assert::same(\count($calls), 1);
+        $now = $calls[0]->arg('now');
+        $thresholds = $calls[0]->arg('readyThresholds');
+        Assert::instanceOf($now, \DateTimeImmutable::class);
+        Assert::same($now->format('Y-m-d H:i:s'), self::NOW);
+        Assert::same(array_map(static fn(\DateTimeImmutable $at): string => $at->format('Y-m-d H:i:s'), $thresholds), [1 => '2026-06-11 12:09:30']);
+        Assert::same($calls[0]->arg('maxAttempts'), 3);
+        Assert::same($calls[0]->arg('types'), ['ab.exposure', 'ab.conversion']);
+        Assert::same($calls[0]->arg('limit'), 7);
+    }
+
     public function batchesOneTypeIntoOneGroupAndMarksPublished(): void
     {
         $this->storage->save($this->pending(id: 'a', type: 'ab.exposure', payload: '{"experiment":"x"}'));

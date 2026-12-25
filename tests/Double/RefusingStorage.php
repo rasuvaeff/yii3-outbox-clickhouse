@@ -23,9 +23,9 @@ final class RefusingStorage implements StorageInterface
     public function __construct(private readonly StorageInterface $inner = new InMemoryStorage()) {}
 
     #[\Override]
-    public function claimReady(DateTimeImmutable $readyThreshold, int $maxAttempts, array $types = [], int $limit = 1000): array
+    public function claimReady(DateTimeImmutable $now, array $readyThresholds, int $maxAttempts, array $types = [], int $limit = 1000): array
     {
-        return $this->inner->claimReady($readyThreshold, $maxAttempts, $types, $limit);
+        return $this->inner->claimReady($now, $readyThresholds, $maxAttempts, $types, $limit);
     }
 
     #[\Override]

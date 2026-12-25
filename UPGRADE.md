@@ -1,5 +1,19 @@
 # Upgrade guide
 
+## 2.0 → 2.1
+
+The core is now `rasuvaeff/outbox` ^1.0. The storages released before it
+require the 0.x core, so raise yours in the same command:
+
+```bash
+composer require -W rasuvaeff/yii3-outbox-clickhouse:^2.1 rasuvaeff/outbox:^1.0 rasuvaeff/yii3-outbox-db:^4.0
+```
+
+With the PDO storage, take `rasuvaeff/outbox-pdo:^0.2` instead of
+`rasuvaeff/yii3-outbox-db`. A storage of your own has to follow the new
+`claimReady()` — see UPGRADE.md of the core. Nothing changes in this package's
+own classes or configuration.
+
 ## 1.7 → 2.0
 
 ### Replace the core package
