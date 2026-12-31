@@ -58,7 +58,7 @@ final class GracefulStop
             return false;
         }
 
-        \pcntl_async_signals(true);
+        \pcntl_async_signals(enable: true);
         \pcntl_signal(self::SIGTERM, $this->request(...));
         \pcntl_signal(self::SIGINT, $this->request(...));
 

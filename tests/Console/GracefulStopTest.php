@@ -66,7 +66,7 @@ final class GracefulStopTest
             return;
         }
 
-        \pcntl_async_signals(false);
+        \pcntl_async_signals(enable: false);
         $stop->listenToSignals();
 
         Assert::true(\pcntl_async_signals());
